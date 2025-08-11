@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Pont F7 – Pontsteiger ⇄ NDSM</title>
+  <meta name="theme-color" content="#000">
+  <style>
+    :root { --bg:#0b0f14; --fg:#eef6ff; --muted:#9fb3c8; --accent:#3da9fc; --card:#111722; --ok:#00c853; }
+    *{box-sizing:border-box} html,body{height:100%;margin:0}
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:var(--bg);color:var(--fg);display:flex;flex-direction:column}
+    header{padding:12px 16px;display:flex;gap:8px;align-items:center;justify-content:space-between}
+    .dir-toggle{display:flex;gap:8px;flex:1}
+    button{background:var(--card);color:var(--fg);border:1px solid #243248;padding:12px 14px;border-radius:12px;font-size:16px;flex:1}
+    button.active{outline:2px solid var(--accent);border-color:var(--accent)}
+    main{padding:8px 16px 16px 16px}
+    .next{font-size:48px;font-weight:700;letter-spacing:1px}
+    .sub{color:var(--muted);font-size:14px}
+    .list{margin-top:12px;display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+    .chip{background:var(--card);border:1px solid #223149;padding:12px 10px;border-radius:12px;text-align:center;font-variant-numeric:tabular-nums}
+    .row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px}
+    .hint{color:var(--muted);font-size:12px}
+    .links{display:flex;gap:8px;margin-top:10px}
+    .linkbtn{text-decoration:none;background:#132033;color:var(--fg);padding:10px 12px;border-radius:10px;border:1px solid #253651;font-size:14px}
+    details{background:#0f1622;border:1px solid #223149;padding:12px;border-radius:12px;margin-top:14px}
+    details input{width:100%;padding:10px;border-radius:10px;border:1px solid #2a3b58;background:#0b1320;color:var(--fg)}
+    details summary{cursor:pointer;font-weight:600;margin-bottom:8px}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    footer{padding:10px 16px;color:var(--muted);font-size:12px;text-align:center}
+    .live{color:var(--ok);font-weight:600}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="dir-toggle" role="tablist" aria-label="Richting">
+      <button id="btn-p2n" class="active" role="tab" aria-selected="true">Pontsteiger → NDSM</button>
+      <button id="btn-n2p" role="tab" aria-selected="false">NDSM → Pontsteiger</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="row">
+      <div>
+        <div class="sub" id="now"></div>
+        <div class="next" id="nextTime">--:--</div>
+        <div class="sub" id="nextLabel">Volgende vertrektijd</div>
+      </div>
+      <div class="hint" id="freqHint" style="text-align:right"></div>
+    </div>
+
+    <div class="list" id="upcoming"></div>
+
+    <details>
+      <summary>Instellingen dienstregeling (optioneel)</summary>
+      <div class="grid">
+        <div><div class="sub">Frequentie (min)</div><input type="number" id="freq" min="5" step="1" /></div>
+        <div><div class="sub">Toon komende (aantal)</div><input type="number" id="count" min="4" step="1" /></div>
+        <div><div class="sub">Weekdagen · Eerste (HH:MM)</div><input type="time" id="wdStart" /></div>
+        <div><div class="sub">Weekdagen · Laatste (HH:MM)</div><input type="time" id="wdEnd" /></div>
+        <div><div class="sub">Weekend · Eerste (HH:MM)</div><input type="time" id="weStart" /></div>
+        <div><div class="sub">Weekend · Laatste (HH:MM)</div><input type="time" id="weEnd" /></div>
+      </div>
+      <div class="row">
+        <button id="save">Opslaan</button>
+        <span class="hint">Tip: deze waarden worden op je toestel bewaard (localStorage).</span>
+      </div>
+    </details>
+
+    <div class="links">
+      <a class="linkbtn" id="gvbDirLink" href="#" target="_blank" rel="noopener">Open in GVB (actueel)</a>
+      <a class="linkbtn" href="https://reisinfo.gvb.nl/en/travel-information/stop/NL%3AS%3A30009900" target="_blank" rel="noopener">Pontsteiger halte</a>
+      <a class="linkbtn" href="https://reisinfo.gvb.nl/en/travel-information/stop/NL%3AS%3A30009902" target="_blank" rel="noopener">NDSM halte</a>
+    </div>
+    <div class="hint" style="margin-top:8px">
+      Vensters op basis van openbare bronnen (Moovit & GVB). Voor echte realtime info: gebruik de GVB‑links hierboven. <span class="live">✔</span>
+    </div>
+  </main>
+
+  <footer>F7 Pont – geen netwerk nodig voor de lijst; instellingen kun je zelf tweaken.</footer>
+
+  <script>
+    // Helpers
+    const pad = n => String(n).padStart(2,'0');
+    const toMinutes = t => { const [h,m]=t.split(':').map(Number); return h*60+m; };
+    const fromMinutes = mins => `:`;
+
+    // Defaults met actuele vensters
+    const DEFAULTS = {
+      freq: 20,       // aanpasbaar; doorgaans 10–20 min
+      count: 8,
+      // Werkdagen (ma–vr) & Weekend (za–zo) per richting
+      P2N: { wdStart:'06:40', wdEnd:'23:40', weStart:'09:00', weEnd:'23:40' }, // Pontsteiger → NDSM
+      N2P: { wdStart:'06:50', wdEnd:'23:50', weStart:'09:10', weEnd:'23:50' }  // NDSM → Pontsteiger
+    };
+
+    // Load/save
+    const load = (k,f)=>{ try{const v=localStorage.getItem(k); return v?JSON.parse(v):f;}catch{return f;} };
+    const save = (k,v)=> localStorage.setItem(k, JSON.stringify(v));
+
+    // State
+    let direction = load('direction','P2N');
+    let settings = load('settings', { freq: DEFAULTS.freq, count: DEFAULTS.count, P2N: DEFAULTS.P2N, N2P: DEFAULTS.N2P });
+
+    // UI refs
+    const btnP2N=document.getElementById('btn-p2n');
+    const btnN2P=document.getElementById('btn-n2p');
+    const nextEl=document.getElementById('nextTime');
+    const labelEl=document.getElementById('nextLabel');
+    const listEl=document.getElementById('upcoming');
+    const nowEl=document.getElementById('now');
+    const freqHint=document.getElementById('freqHint');
+    const gvbDirLink=document.getElementById('gvbDirLink');
+
+    // Settings UI
+    const freqIn=document.getElementById('freq');
+    const cntIn=document.getElementById('count');
+    const wdStart=document.getElementById('wdStart');
+    const wdEnd=document.getElementById('wdEnd');
+    const weStart=document.getElementById('weStart');
+    const weEnd=document.getElementById('weEnd');
+    const saveBtn=document.getElementById('save');
+
+    function bindSettings(){
+      const dir=direction;
+      freqIn.value=settings.freq; cntIn.value=settings.count;
+      wdStart.value=settings[dir].wdStart; wdEnd.value=settings[dir].wdEnd;
+      weStart.value=settings[dir].weStart; weEnd.value=settings[dir].weEnd;
+    }
+
+    function applySettingsFromInputs(){
+      const dir=direction;
+      settings.freq=Math.max(5, parseInt(freqIn.value||DEFAULTS.freq,10));
+      settings.count=Math.max(4, parseInt(cntIn.value||DEFAULTS.count,10));
+      settings[dir]={ wdStart: wdStart.value||DEFAULTS[dir].wdStart,
+                      wdEnd:   wdEnd.value  ||DEFAULTS[dir].wdEnd,
+                      weStart: weStart.value||DEFAULTS[dir].weStart,
+                      weEnd:   weEnd.value  ||DEFAULTS[dir].weEnd };
+      save('settings',settings); render();
+    }
+    saveBtn.addEventListener('click', applySettingsFromInputs);
+
+    function setDirection(dir){
+      direction=dir; save('direction',dir);
+      btnP2N.classList.toggle('active',dir==='P2N');
+      btnN2P.classList.toggle('active',dir==='N2P');
+      btnP2N.setAttribute('aria-selected',dir==='P2N');
+      btnN2P.setAttribute('aria-selected',dir==='N2P');
+      bindSettings(); render();
+    }
+    btnP2N.addEventListener('click',()=>setDirection('P2N'));
+    btnN2P.addEventListener('click',()=>setDirection('N2P'));
+
+    function updateGvbLink(){
+      const url=(direction==='P2N')
+        ? 'https://reisinfo.gvb.nl/en/travel-information/stop/NL%3AS%3A30009900'
+        : 'https://reisinfo.gvb.nl/en/travel-information/stop/NL%3AS%3A30009902';
+      gvbDirLink.href=url;
+      gvbDirLink.textContent=(direction==='P2N')
+        ? 'Open GVB: Pontsteiger → NDSM'
+        : 'Open GVB: NDSM → Pontsteiger';
+    }
+
+    function getUpcomingTimes(now=new Date()){
+      const day=now.getDay(); // 0=zo … 6=za
+      const weekend=(day===0 || day===6);
+      const dirSet=settings[direction];
+      const start=toMinutes(weekend?dirSet.weStart:dirSet.wdStart);
+      const end  =toMinutes(weekend?dirSet.weEnd  :dirSet.wdEnd);
+      const freq=settings.freq;
+
+      let cur=now.getHours()*60+now.getMinutes();
+      let first=start;
+
+      if(cur<=start){ first=start; }
+      else if(cur> end){ first=start+24*60; }
+      else { const delta=cur-start; first=start+Math.ceil(delta/freq)*freq; }
+
+      const list=[]; for(let i=0;i<settings.count;i++) list.push(fromMinutes(first+i*freq));
+      return { list, window:{start:fromMinutes(start), end:fromMinutes(end)}, weekend };
+    }
+
+    function render(){
+      const now=new Date();
+      const { list, window, weekend }=getUpcomingTimes(now);
+      nowEl.textContent=`Nu: : • ${['zo','ma','di','wo','do','vr','za'][now.getDay()]}`;
+      nextEl.textContent=list[0];
+      labelEl.textContent=(direction==='P2N')?'Pontsteiger → NDSM':'NDSM → Pontsteiger';
+      freqHint.textContent=`Elke  min • venster – ('werkdagen')`;
+      listEl.innerHTML='';
+      list.forEach((t,i)=>{ const d=document.createElement('div'); d.className='chip'; d.textContent=t; if(i===0) d.style.outline='2px solid var(--accent)'; listEl.appendChild(d); });
+      updateGvbLink();
+    }
+
+    setInterval(render, 30000);
+    bindSettings(); setDirection(direction); render();
+  </script>
+</body>
+</html>
